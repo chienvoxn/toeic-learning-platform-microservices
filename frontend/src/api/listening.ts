@@ -1,12 +1,17 @@
 import { apiRequest } from '@/lib/api-client';
 import { ApiError } from '@/types/api';
 import {
+  CatalogEntry,
+  CatalogLessonDetail,
   CreateLessonRequest,
   CreateListeningNoteRequest,
   LessonDetail,
+  LessonLevel,
   LessonScope,
+  LessonSourceType,
   LessonStatus,
   LessonSummary,
+  LessonTopic,
   LessonTranscript,
   ListeningErrorBody,
   ListeningNote,
@@ -22,6 +27,13 @@ import {
   UpdateLessonRequest,
   UpdateListeningNoteRequest,
   UploadReservation,
+  AdminLessonItem,
+  AdminLessonPage,
+  AdminListLessonsParams,
+  AdminStorageResponse,
+  AdminTakedownRequest,
+  UpdateUserQuotaRequest,
+  UserUsageResponse,
 } from '@/types/listening';
 
 export const LISTENING_CONTENT_BASE = '/ms/v1/contents/listening';
@@ -198,6 +210,63 @@ export interface ListMyLessonsParams {
   page?: number;
 }
 
+export interface ListCatalogParams {
+  topic?: LessonTopic;
+  level?: LessonLevel;
+  source?: LessonSourceType;
+  q?: string;
+  page?: number;
+}
+
+export async function listCatalog(params: ListCatalogParams = {}): Promise<PageResult<CatalogEntry>> {
+  const query = new URLSearchParams();
+  if (params.topic) query.set('topic', params.topic);
+  if (params.level) query.set('level', params.level);
+  if (params.source) query.set('source', params.source);
+  if (params.q) query.set('q', params.q);
+  if (params.page !== undefined) query.set('page', String(params.page));
+
+  // The shared client works without a token and returns 401 as an ApiError.
+  const search = query.toString();
+  return apiRequest<PageResult<CatalogEntry>>(
+    `${LISTENING_CONTENT_BASE}/lessons${search ? `?${search}` : ''}`
+  );
+}
+
+export async function listMyCatalogLessons(
+  params: Pick<ListMyLessonsParams, 'status' | 'page'> = {}
+): Promise<PageResult<CatalogLessonDetail>> {
+  const query = new URLSearchParams({ scope: 'CATALOG' });
+  if (params.status) query.set('status', params.status);
+  if (params.page !== undefined) query.set('page', String(params.page));
+  return apiRequest<PageResult<CatalogLessonDetail>>(
+    `${LISTENING_CONTENT_BASE}/lessons/mine?${query}`
+  );
+}
+
+function transitionCatalogLesson(
+  id: string,
+  version: number,
+  action: 'publish' | 'archive' | 'restore'
+): Promise<CatalogLessonDetail> {
+  return apiRequest<CatalogLessonDetail>(
+    `${LISTENING_CONTENT_BASE}/lessons/${encodeURIComponent(id)}/${action}`,
+    { method: 'POST', body: JSON.stringify({ version }) }
+  );
+}
+
+export function publishLesson(id: string, version: number): Promise<CatalogLessonDetail> {
+  return transitionCatalogLesson(id, version, 'publish');
+}
+
+export function archiveLesson(id: string, version: number): Promise<CatalogLessonDetail> {
+  return transitionCatalogLesson(id, version, 'archive');
+}
+
+export function restoreLesson(id: string, version: number): Promise<CatalogLessonDetail> {
+  return transitionCatalogLesson(id, version, 'restore');
+}
+
 export async function listMyLessons(
   params: ListMyLessonsParams = {}
 ): Promise<PageResult<LessonDetail>> {
@@ -359,4 +428,81 @@ export async function deleteNote(noteId: string): Promise<void> {
       method: 'DELETE',
     }
   );
+}
+
+// ============================================================================
+// Admin Moderation & Quota (/ms/v1/contents/listening/admin)
+// ============================================================================
+
+export async function adminListLessons(
+  params: AdminListLessonsParams = {}
+): Promise<AdminLessonPage> {
+  const query = new URLSearchParams();
+  if (params.scope) {
+    query.set('scope', params.scope);
+  }
+  if (params.status) {
+    query.set('status', params.status);
+  }
+  if (params.ownerId) {
+    query.set('ownerId', params.ownerId);
+  }
+  if (params.q && params.q.trim().length > 0) {
+    query.set('q', params.q.trim());
+  }
+  if (params.page !== undefined) {
+    query.set('page', String(params.page));
+  }
+  const qs = query.toString();
+  const suffix = qs ? `?${qs}` : '';
+  return apiRequest<AdminLessonPage>(`${LISTENING_CONTENT_BASE}/admin/lessons${suffix}`);
+}
+
+export async function adminTakedownLesson(
+  id: string,
+  input: AdminTakedownRequest
+): Promise<AdminLessonItem> {
+  return apiRequest<AdminLessonItem>(
+    `${LISTENING_CONTENT_BASE}/admin/lessons/${encodeURIComponent(id)}/takedown`,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }
+  );
+}
+
+export async function adminRestoreLesson(
+  id: string,
+  version: number
+): Promise<AdminLessonItem> {
+  return apiRequest<AdminLessonItem>(
+    `${LISTENING_CONTENT_BASE}/admin/lessons/${encodeURIComponent(id)}/restore`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    }
+  );
+}
+
+export async function adminGetUserUsage(userId: string): Promise<UserUsageResponse> {
+  return apiRequest<UserUsageResponse>(
+    `${LISTENING_CONTENT_BASE}/admin/users/${encodeURIComponent(userId)}/usage`
+  );
+}
+
+export async function adminUpdateUserQuota(
+  userId: string,
+  body: UpdateUserQuotaRequest
+): Promise<UserUsageResponse> {
+  return apiRequest<UserUsageResponse>(
+    `${LISTENING_CONTENT_BASE}/admin/users/${encodeURIComponent(userId)}/quota`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+export async function adminGetStorage(): Promise<AdminStorageResponse> {
+  return apiRequest<AdminStorageResponse>(`${LISTENING_CONTENT_BASE}/admin/storage`);
 }
